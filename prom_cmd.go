@@ -17,7 +17,10 @@ import (
 	"go.uber.org/zap"
 )
 
-const promExportPath = "/metrics"
+const (
+	promExportPath = "/metrics"
+	healthPath     = "/health"
+)
 
 type exportPrometheusCmd struct {
 	Servers      []string `aliases:"java-servers" usage:"one or more [host:port] addresses of Java servers to monitor, when port is omitted 25565 is used"`
@@ -97,11 +100,9 @@ func (c *exportPrometheusCmd) Execute(ctx context.Context, _ *flag.FlagSet, args
 		zap.String("path", promExportPath),
 	)
 
-	mux := http.NewServeMux()
-	mux.Handle(promExportPath, promhttp.Handler())
 	server := &http.Server{
 		Addr:        exportAddress,
-		Handler:     mux,
+		Handler:     newExportMux(prometheus.DefaultGatherer, promhttp.Handler()),
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 
@@ -114,4 +115,39 @@ func (c *exportPrometheusCmd) Execute(ctx context.Context, _ *flag.FlagSet, args
 	}
 
 	return subcommands.ExitSuccess
+}
+
+func newExportMux(gatherer prometheus.Gatherer, metricsHandler http.Handler) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.Handle(promExportPath, metricsHandler)
+	mux.Handle(healthPath, healthHandler(gatherer))
+	return mux
+}
+
+func healthHandler(g prometheus.Gatherer) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		families, err := g.Gather()
+		healthy := false
+		if err == nil {
+			for _, family := range families {
+				if family.GetName() != "minecraft_status_healthy" {
+					continue
+				}
+				healthy = len(family.GetMetric()) > 0
+				for _, metric := range family.GetMetric() {
+					if metric.GetGauge().GetValue() != 1 {
+						healthy = false
+						break
+					}
+				}
+				break
+			}
+		}
+		if !healthy {
+			http.Error(w, "unhealthy", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("ok\n"))
+	})
 }
