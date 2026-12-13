@@ -57,7 +57,7 @@ func TestHealthHandler(t *testing.T) {
 			if tt.values != nil || tt.invalid {
 				require.NoError(t, registry.Register(collector))
 			}
-			handler := healthHandler(registry)
+			handler := healthHandler(registry) // this is the method under-test
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
 			require.Equal(t, tt.status, w.Code)
@@ -81,7 +81,7 @@ func TestHealthHandlerEmptyFamily(t *testing.T) {
 		return []*dto.MetricFamily{{Name: &name}}, nil
 	})
 	w := httptest.NewRecorder()
-	healthHandler(gatherer).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
+	healthHandler(gatherer).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil)) // this is the method under-test
 	require.Equal(t, http.StatusInternalServerError, w.Code)
 }
 
@@ -107,7 +107,7 @@ func TestExportMuxJavaHealth(t *testing.T) {
 			require.NoError(t, collectors.useLegacyPing(tt.legacy, false))
 			registry := prometheus.NewRegistry()
 			require.NoError(t, registry.Register(collectors))
-			mux := newExportMux(registry, promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
+			mux := newExportMux(registry, promhttp.HandlerFor(registry, promhttp.HandlerOpts{})) // this is the method under-test
 			w := httptest.NewRecorder()
 			mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
 			require.Equal(t, tt.status, w.Code)
