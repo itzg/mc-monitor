@@ -1,7 +1,8 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "config:recommended",
+    "group:allNonMajor"
   ],
   "addLabels": ["dependencies"],
   "packageRules": [
@@ -11,10 +12,6 @@
       "matchDepTypes": ["golang"],
       "rangeStrategy": "bump",
       "addLabels": ["go"]
-    },
-    {
-      "matchUpdateTypes": ["minor", "patch"],
-      "groupName": "all non-major dependencies"
     }
   ]
 }
