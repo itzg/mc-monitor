@@ -224,6 +224,12 @@ minecraft_status,host=mc.hypixel.net,port=25565,status=success response_time=0.2
 
 When using the `export-for-prometheus` subcommand, mc-monitor will serve a Prometheus exporter on port 8080, by default, that collects Minecraft server metrics during each scrape of `/metrics`.
 
+The same HTTP server provides `/health` for uptime monitors. Each request checks all configured Java and Bedrock servers without caching: HTTP 200 (`ok`) means all report `minecraft_status_healthy = 1`; HTTP 500 (`unhealthy`) means at least one is unhealthy, health metrics are missing, or collection failed. `/metrics` behavior is unchanged.
+
+```shell
+curl -i localhost:8080/health
+```
+
 The sub-command accepts the following arguments, which can also be viewed using `--help`:
 
 ```
