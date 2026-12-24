@@ -69,13 +69,11 @@ func (r *OpenTelemetryMetricResource) Execute() {
 
 	if r.metrics != nil {
 		if err != nil || info.Players.Max == 0 {
-			r.metrics.RecordHealth(false, buildMetricAttributes(r.host, r.port, r.edition, ""))
+			r.metrics.RecordUnhealthy(buildMetricAttributes(r.host, r.port, r.edition, ""))
 			return
 		}
 
-		r.metrics.RecordResponseTime(elapsed.Seconds(), buildMetricAttributes(r.host, r.port, r.edition, info.Version.Name))
-		r.metrics.RecordHealth(true, buildMetricAttributes(r.host, r.port, r.edition, info.Version.Name))
-		r.metrics.RecordPlayersOnlineCount(info.Players.Online, buildMetricAttributes(r.host, r.port, r.edition, info.Version.Name))
-		r.metrics.RecordPlayersMaxCount(info.Players.Max, buildMetricAttributes(r.host, r.port, r.edition, info.Version.Name))
+		r.metrics.RecordHealthy(elapsed.Seconds(), info.Players.Online, info.Players.Max,
+			buildMetricAttributes(r.host, r.port, r.edition, info.Version.Name))
 	}
 }

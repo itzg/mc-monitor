@@ -1,10 +1,13 @@
 package otel
 
 import (
+	"context"
 	"strconv"
+	"sync"
 
 	"github.com/itzg/mc-monitor/utils"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 	"go.uber.org/zap"
 )
 
@@ -15,7 +18,10 @@ const (
 	serverVersionAttribute = "server_version"
 )
 
+// ServerMetrics holds the latest status of one server and reports it at each collection
 type ServerMetrics struct {
+	mu                 sync.Mutex
+	attributes         []attribute.KeyValue // nil until the first ping has finished
 	healthy            bool
 	responseTime       float64
 	playersOnlineCount int64
@@ -24,69 +30,72 @@ type ServerMetrics struct {
 }
 
 func NewServerMetrics(logger *zap.Logger) *ServerMetrics {
-	return &ServerMetrics{
-		healthy:            false,
-		responseTime:       0.0,
-		playersOnlineCount: 0,
-		playersMaxCount:    0,
-		logger:             logger,
-	}
-}
+	m := &ServerMetrics{logger: logger}
 
-func (m *ServerMetrics) RecordHealth(healthy bool, attributes []attribute.KeyValue) {
-	m.healthy = healthy
-	NewInt64ObservableGauge(
+	healthy := newInt64ObservableGauge(
 		"minecraft_status_healthy",
 		"Indicates if the server is healthy (1) or not (0)",
-		func() int64 {
-			if m.healthy {
-				m.logger.Debug("Server is healthy")
-				return int64(1)
-			}
-			m.logger.Debug("Server is not healthy")
-			return int64(0)
-		},
-		attributes,
 	)
-}
-
-func (m *ServerMetrics) RecordResponseTime(responseTime float64, attributes []attribute.KeyValue) {
-	m.responseTime = responseTime
-	NewFloat64ObservableGauge(
+	responseTime := newFloat64ObservableGauge(
 		"minecraft_status_response_time",
 		"The response time of the server",
-		func() float64 {
-			m.logger.Debug("Response time", zap.Float64("responseTime", m.responseTime))
-			return m.responseTime
-		},
-		attributes,
 	)
-}
-
-func (m *ServerMetrics) RecordPlayersOnlineCount(playersOnlineCount int32, attributes []attribute.KeyValue) {
-	m.playersOnlineCount = int64(playersOnlineCount)
-	NewInt64ObservableGauge(
+	playersOnlineCount := newInt64ObservableGauge(
 		"minecraft_status_players_online_count",
 		"The number of players currently online on the server",
-		func() int64 {
-			m.logger.Debug("PlayersOnlineCount", zap.Int64("playersOnlineCount", m.playersOnlineCount))
-			return m.playersOnlineCount
-		},
-		attributes,
 	)
-}
-
-func (m *ServerMetrics) RecordPlayersMaxCount(playersMaxCount int32, attributes []attribute.KeyValue) {
-	m.playersMaxCount = int64(playersMaxCount)
-	NewInt64ObservableGauge(
+	playersMaxCount := newInt64ObservableGauge(
 		"minecraft_status_players_max_count",
 		"The maximum number of players that can be online on the server",
-		func() int64 {
-			m.logger.Debug("PlayersMaxCount", zap.Int64("playersMaxCount", m.playersMaxCount))
-			return m.playersMaxCount
-		},
-		attributes,
 	)
+
+	// The SDK ignores the callbacks of an instrument that was already created, so each server
+	// needs to register its own callback for the shared instruments.
+	_, err := meter.RegisterCallback(func(_ context.Context, observer metric.Observer) error {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+
+		if m.attributes == nil {
+			return nil
+		}
+		attributes := metric.WithAttributes(m.attributes...)
+		if !m.healthy {
+			observer.ObserveInt64(healthy, 0, attributes)
+			return nil
+		}
+		observer.ObserveInt64(healthy, 1, attributes)
+		observer.ObserveFloat64(responseTime, m.responseTime, attributes)
+		observer.ObserveInt64(playersOnlineCount, m.playersOnlineCount, attributes)
+		observer.ObserveInt64(playersMaxCount, m.playersMaxCount, attributes)
+		return nil
+	}, healthy, responseTime, playersOnlineCount, playersMaxCount)
+	handleError("Error registering metrics callback", err)
+
+	return m
+}
+
+// RecordUnhealthy stores that the server could not be reached or is not ready
+func (m *ServerMetrics) RecordUnhealthy(attributes []attribute.KeyValue) {
+	m.logger.Debug("Server is not healthy")
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.healthy = false
+	m.attributes = attributes
+}
+
+// RecordHealthy stores the values of a successful ping
+func (m *ServerMetrics) RecordHealthy(responseTime float64, playersOnlineCount int32, playersMaxCount int32, attributes []attribute.KeyValue) {
+	m.logger.Debug("Server is healthy",
+		zap.Float64("responseTime", responseTime),
+		zap.Int32("playersOnlineCount", playersOnlineCount),
+		zap.Int32("playersMaxCount", playersMaxCount))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.healthy = true
+	m.responseTime = responseTime
+	m.playersOnlineCount = int64(playersOnlineCount)
+	m.playersMaxCount = int64(playersMaxCount)
+	m.attributes = attributes
 }
 
 func buildMetricAttributes(host string, port uint16, edition utils.ServerEdition, version string) []attribute.KeyValue {
